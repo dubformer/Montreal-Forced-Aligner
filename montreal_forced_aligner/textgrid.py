@@ -432,9 +432,6 @@ def construct_textgrid_output(
             .filter(Utterance.file_id.in_(list(file_batch.keys())))
             .order_by(Utterance.file_id)
         )
-    pi_current_file_id = None
-    wi_current_file_id = None
-    u_current_file_id = None
     word_data = []
     phone_data = []
     utterance_data = []
@@ -468,50 +465,36 @@ def construct_textgrid_output(
         for beg, end, u, speaker_name in utterance_data:
             data[speaker_name]["utterances"].append(CtmInterval(beg, end, u))
 
-    while True:
+    phone_rows = iter(phone_intervals)
+    word_rows = iter(word_intervals)
+    utterance_rows = iter(utterances) if include_original_text else iter(())
+    next_phone = next(phone_rows, None)
+    next_word = next(word_rows, None)
+    next_utterance = next(utterance_rows, None)
+    while next_phone is not None:
         data = {}
-        for pi_begin, pi_end, phone, pi_speaker_name, pi_file_id in phone_intervals:
-            if pi_current_file_id is None:
-                pi_current_file_id = pi_file_id
-            if pi_file_id != pi_current_file_id:
-                process_phone_data()
-                phone_data = [(pi_begin, pi_end, phone, pi_speaker_name)]
-                current_file_id = pi_current_file_id
-                pi_current_file_id = pi_file_id
-                break
-            phone_data.append((pi_begin, pi_end, phone, pi_speaker_name))
-        else:
-            if phone_data:
-                process_phone_data()
-                current_file_id = pi_current_file_id
-                phone_data = []
-            else:
-                break
-        for wi_begin, wi_end, word, wi_speaker_name, wi_file_id in word_intervals:
-            if wi_current_file_id is None:
-                wi_current_file_id = wi_file_id
-            if wi_file_id != wi_current_file_id:
-                process_word_data()
-                word_data = [(wi_begin, wi_end, word, wi_speaker_name)]
-                wi_current_file_id = wi_file_id
-                break
-            word_data.append((wi_begin, wi_end, word, wi_speaker_name))
-        else:
-            if word_data:
-                process_word_data()
+        current_file_id = next_phone[4]
+        phone_data = []
+        while next_phone is not None and next_phone[4] == current_file_id:
+            phone_data.append(tuple(next_phone[:4]))
+            next_phone = next(phone_rows, None)
+        process_phone_data()
+        # Both queries are ordered by file id: take this file's words, skipping those
+        # of files that have no phones (they get no TextGrid), and leave the next
+        # file's words for its own iteration.
+        word_data = []
+        while next_word is not None and next_word[4] <= current_file_id:
+            if next_word[4] == current_file_id:
+                word_data.append(tuple(next_word[:4]))
+            next_word = next(word_rows, None)
+        process_word_data()
         if include_original_text:
-            for u_begin, u_end, text, u_speaker_name, u_file_id in utterances:
-                if u_current_file_id is None:
-                    u_current_file_id = u_file_id
-                if u_file_id != u_current_file_id:
-                    process_utterance_data()
-                    utterance_data = [(u_begin, u_end, text, u_speaker_name)]
-                    u_current_file_id = u_file_id
-                    break
-                utterance_data.append((u_begin, u_end, text, u_speaker_name))
-            else:
-                if utterance_data:
-                    process_utterance_data()
+            utterance_data = []
+            while next_utterance is not None and next_utterance[4] <= current_file_id:
+                if next_utterance[4] == current_file_id:
+                    utterance_data.append(tuple(next_utterance[:4]))
+                next_utterance = next(utterance_rows, None)
+            process_utterance_data()
 
         file_name, relative_path, file_duration, text_file_path = file_batch[current_file_id]
         output_path = construct_output_path(
